@@ -110,6 +110,23 @@ impl ClientWrapper {
         }
     }
 
+    /// GET a url, returning the status and body of any response
+    pub async fn get(
+        &self,
+        url: &str,
+        headers: &HeaderMap,
+    ) -> Result<(reqwest::StatusCode, String), anyhow::Error> {
+        match self {
+            ClientWrapper::Default(client) => {
+                let res = client.get(url).headers(headers.clone()).send().await?;
+                let status = res.status();
+                Ok((status, res.text().await?))
+            }
+            #[cfg(feature = "bedrock")]
+            ClientWrapper::Bedrock(_) => Err(anyhow::anyhow!("bedrock does not support --async")),
+        }
+    }
+
     pub async fn send_request_default(
         client: &Client,
         cli: &Args,

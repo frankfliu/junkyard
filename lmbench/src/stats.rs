@@ -35,6 +35,76 @@ pub struct Stats {
     pub server_input_tokens: Option<usize>,
     pub server_output_tokens: Option<usize>,
     pub serving: Option<ServingStats>,
+    #[serde(rename = "async")]
+    pub async_tasks: Option<AsyncStats>,
+}
+
+/// Async task metrics; server side durations come from the task's
+/// `created_at`, `started_at` and `completed_at`.
+#[derive(Default)]
+pub struct AsyncCollector {
+    submits: Vec<Duration>,
+    queues: Vec<Duration>,
+    runs: Vec<Duration>,
+    server_latencies: Vec<Duration>,
+    polls: usize,
+    failures: BTreeMap<String, usize>,
+}
+
+impl AsyncCollector {
+    pub fn add(&mut self, task: &crate::task::TaskResult) {
+        self.submits.push(task.submit);
+        self.queues.extend(task.queue);
+        self.runs.extend(task.run);
+        self.server_latencies.extend(task.server_latency);
+        self.polls += task.polls;
+    }
+
+    pub fn fail(&mut self, code: &str) {
+        *self.failures.entry(code.to_string()).or_default() += 1;
+    }
+
+    pub fn merge(&mut self, other: AsyncCollector) {
+        self.submits.extend(other.submits);
+        self.queues.extend(other.queues);
+        self.runs.extend(other.runs);
+        self.server_latencies.extend(other.server_latencies);
+        self.polls += other.polls;
+        for (code, n) in other.failures {
+            *self.failures.entry(code).or_default() += n;
+        }
+    }
+
+    pub fn generate_stats(&self) -> AsyncStats {
+        let distribution = |d: &Vec<Duration>| (!d.is_empty()).then(|| get_distribution(d));
+        AsyncStats {
+            completed_tasks: self.submits.len(),
+            failed_tasks: self.failures.values().sum(),
+            failures: (!self.failures.is_empty()).then(|| self.failures.clone()),
+            polls: self.polls,
+            submit_ms: distribution(&self.submits),
+            queue_ms: distribution(&self.queues),
+            run_ms: distribution(&self.runs),
+            server_latency_ms: distribution(&self.server_latencies),
+        }
+    }
+}
+
+#[skip_serializing_none]
+#[derive(Serialize, Debug)]
+pub struct AsyncStats {
+    pub completed_tasks: usize,
+    /// submitted tasks that failed or did not finish in time
+    pub failed_tasks: usize,
+    /// failed tasks by error code
+    pub failures: Option<BTreeMap<String, usize>>,
+    /// polls of the completed tasks
+    pub polls: usize,
+    /// latency of the submit request
+    pub submit_ms: Option<Distribution>,
+    pub queue_ms: Option<Distribution>,
+    pub run_ms: Option<Distribution>,
+    pub server_latency_ms: Option<Distribution>,
 }
 
 /// Input buckets by uncached (incremental) input tokens: [lower, upper)
@@ -404,6 +474,7 @@ pub fn generate_stats(
             server_input_tokens: None,
             server_output_tokens: None,
             serving: None,
+            async_tasks: None,
         };
     }
 
@@ -454,6 +525,7 @@ pub fn generate_stats(
         server_input_tokens: server_it,
         server_output_tokens: server_ot,
         serving: None,
+        async_tasks: None,
     }
 }
 

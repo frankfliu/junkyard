@@ -48,6 +48,7 @@ Frequently used options:
 | `-r, --retry-failed`  | Re-run only records missing from a previous `output.log`                        |
 | `--min-output-tokens` | Minimum output tokens for a request to count towards OTPS/TPOT (default 32)     |
 | `--otps-floor`        | Per-request OTPS floor reported as `otps_below_floor_ratio` (default 35)        |
+| `--async`             | Async task mode: submit, then poll until the task finishes, see below           |
 
 ### Tokenizer
 
@@ -184,6 +185,48 @@ Example output:
 
 Per-request values (`ttft_us`, `otps`, `uncached_input_tokens`, `server_cached_tokens`, ...) are
 written to `output.log` with `-o`.
+
+### Async tasks
+
+With `--async`, a request is a task: lmbench sends the submit request, reads the task id from its
+response, then polls the task until it reaches a terminal status. This fits submit-and-poll APIs
+such as video generation. Each client runs one task at a time, so `-c` is the number of tasks in
+flight.
+
+```sh
+lmbench "http://localhost:8080/v1/videos" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d "@req.json" \
+  --async -N 10 -c 2 --poll-interval 2 -o output
+```
+
+| Option            | Description                                                                 |
+|-------------------|-----------------------------------------------------------------------------|
+| `--poll-url`      | URL to poll, `{id}` is replaced with the task id (default `<URL>/{id}`)     |
+| `--poll-interval` | Seconds between polls (default 1)                                           |
+| `--poll-timeout`  | Maximum seconds for a task to finish, counted from its submit (default 600) |
+| `--task-id-jq`    | jq expression for the task id in the submit response (default `.id`)        |
+| `--status-jq`     | jq expression for the status in a task response (default `.status`)         |
+
+Polls are `GET` requests carrying the same headers as the submit. A task succeeds on status
+`completed`, `succeeded`, `success` or `done`, and fails on `failed`, `error`, `cancelled`,
+`canceled`, `expired` or `timeout` (case-insensitive); any other status keeps polling. A poll that
+fails with a network error, 5xx or 429 is retried at the next interval; any other 4xx fails the task.
+
+- `latency_ms` is the time from sending the submit until a poll observes the terminal status, so
+  its resolution is `--poll-interval`. Failed tasks count as `error_requests`.
+- The `async` section reports `submit_ms` (latency of the submit request) and, from the task's
+  `created_at`, `started_at` and `completed_at` (epoch seconds or milliseconds), the server-side
+  `queue_ms` (created to started), `run_ms` (started to completed) and `server_latency_ms`
+  (created to completed). These cover completed tasks only.
+- `failures` counts failed tasks by the task's `.error.code` (or its status), `poll_timeout` for a
+  task that did not finish within `--poll-timeout`, and `poll_http_<status>` for a rejected poll.
+  A rejected submit is an `error_requests` entry without a failure code.
+
+With `-N 1` each status change is printed as it is observed. With `-o`, `output.log` has one line
+per completed task (`async_id`, `status`, `submit_ms`, `polls`, `queue_ms`, `run_ms`, ...) and
+`error.log` one per failed task, including its last response.
 
 ## Benchmark a dataset
 

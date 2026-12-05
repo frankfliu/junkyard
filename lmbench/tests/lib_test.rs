@@ -435,3 +435,91 @@ async fn test_run_with_mismatch_url() {
     assert_eq!(stats.success_requests, 0);
     assert_eq!(stats.error_requests, 1);
 }
+
+#[tokio::test]
+async fn test_run_async_tasks() {
+    let server = MockServer::start();
+    let submit_mock = server.mock(|when, then| {
+        when.method(POST).path("/v1/videos");
+        then.status(200)
+            .header("content-type", "application/json")
+            .body(r#"{"id":"task-1","status":"queued","created_at":100.0}"#);
+    });
+    let mut poll_mock = server.mock(|when, then| {
+        when.method(GET)
+            .path("/v1/videos/task-1")
+            .header("authorization", "Bearer key");
+        then.status(200).body(
+            r#"{"id":"task-1","status":"completed","created_at":100.0,"started_at":101.5,"completed_at":104.0}"#,
+        );
+    });
+
+    let url = server.url("/v1/videos");
+    let args = [
+        "lmbench",
+        "--async",
+        "--poll-interval",
+        "0.05",
+        "--poll-timeout",
+        "0.5",
+        "-H",
+        "Authorization: Bearer key",
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        "{}",
+        "-N",
+        "2",
+        &url,
+    ];
+    let stats = run(Args::parse_from(args)).await.unwrap();
+
+    assert_eq!(submit_mock.calls(), 2);
+    assert_eq!(poll_mock.calls(), 2);
+    assert_eq!(stats.success_requests, 2);
+    assert!(stats.latency_ms.min >= 50);
+    let tasks = stats.async_tasks.unwrap();
+    assert_eq!(tasks.completed_tasks, 2);
+    assert_eq!(tasks.failed_tasks, 0);
+    assert_eq!(tasks.polls, 2);
+    assert_eq!(tasks.queue_ms.unwrap().p50, 1500);
+    assert_eq!(tasks.run_ms.unwrap().p50, 2500);
+    assert_eq!(tasks.server_latency_ms.unwrap().p50, 4000);
+
+    // failed task
+    poll_mock.delete();
+    let mut poll_mock = server.mock(|when, then| {
+        when.method(GET).path("/v1/videos/task-1");
+        then.status(200).body(
+            r#"{"id":"task-1","status":"failed","error":{"code":"worker_lost","message":"gone"}}"#,
+        );
+    });
+    let stats = run(Args::parse_from(args)).await.unwrap();
+    assert_eq!(stats.success_requests, 0);
+    assert_eq!(stats.error_requests, 2);
+    let tasks = stats.async_tasks.unwrap();
+    assert_eq!(tasks.failures.unwrap()["worker_lost"], 2);
+
+    // task never finishes
+    poll_mock.delete();
+    let mut poll_mock = server.mock(|when, then| {
+        when.method(GET).path("/v1/videos/task-1");
+        then.status(200)
+            .body(r#"{"id":"task-1","status":"in_progress"}"#);
+    });
+    let stats = run(Args::parse_from(args)).await.unwrap();
+    assert_eq!(stats.error_requests, 2);
+    let tasks = stats.async_tasks.unwrap();
+    assert_eq!(tasks.failed_tasks, 2);
+    assert_eq!(tasks.failures.unwrap()["poll_timeout"], 2);
+
+    // task not found
+    poll_mock.delete();
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/videos/task-1");
+        then.status(404).body("{}");
+    });
+    let stats = run(Args::parse_from(args)).await.unwrap();
+    let tasks = stats.async_tasks.unwrap();
+    assert_eq!(tasks.failures.unwrap()["poll_http_404"], 2);
+}

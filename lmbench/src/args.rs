@@ -16,6 +16,10 @@ use std::path::PathBuf;
         .multiple(true),
 ))]
 pub struct Args {
+    /// Async task mode: submit a task, then poll it until completed or failed
+    #[arg(long = "async")]
+    pub(crate) async_task: bool,
+
     /// Concurrent clients
     #[arg(short, long, default_value_t = 1)]
     pub(crate) clients: u32,
@@ -101,6 +105,28 @@ pub struct Args {
     #[arg(long, value_name = "OTPS", default_value_t = 35.)]
     pub(crate) otps_floor: f64,
 
+    /// Seconds between polls of an async task
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 1.,
+        requires = "async_task"
+    )]
+    pub(crate) poll_interval: f64,
+
+    /// Maximum seconds for an async task to finish, counted from its submit
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 600.,
+        requires = "async_task"
+    )]
+    pub(crate) poll_timeout: f64,
+
+    /// URL to poll an async task, {id} is replaced with the task id [default: <URL>/{id}]
+    #[arg(long, value_name = "URL", requires = "async_task")]
+    pub(crate) poll_url: Option<String>,
+
     /// Number of requests to perform (0 = run each dataset record once)
     #[arg(short = 'N', long, default_value_t = 1)]
     pub(crate) repeat: u32,
@@ -124,6 +150,24 @@ pub struct Args {
     /// Predefine server type (gemini/openai/anthropic/TGI)
     #[arg(long, value_name = "SERVER_TYPE", conflicts_with = "output_jq")]
     pub(crate) server: Option<String>,
+
+    /// jq expression to extract the status from an async task response
+    #[arg(
+        long,
+        value_name = "EXPRESSION",
+        default_value = ".status",
+        requires = "async_task"
+    )]
+    pub(crate) status_jq: String,
+
+    /// jq expression to extract the task id from an async submit response
+    #[arg(
+        long,
+        value_name = "EXPRESSION",
+        default_value = ".id",
+        requires = "async_task"
+    )]
+    pub(crate) task_id_jq: String,
 
     /// Output token per seconds
     #[arg(short, long)]
@@ -160,6 +204,13 @@ impl Args {
             return Method::POST;
         }
         Method::GET
+    }
+
+    pub(crate) fn get_poll_url(&self, id: &str) -> String {
+        match &self.poll_url {
+            Some(url) => url.replace("{id}", id),
+            None => format!("{}/{}", self.url.trim_end_matches('/'), id),
+        }
     }
 
     pub(crate) fn get_jq_for_text(&self, stream: bool) -> String {
@@ -288,6 +339,22 @@ mod tests {
         args.form_string = vec![];
         args.dataset = Some("dataset".into());
         assert_eq!(args.get_method(), Method::POST);
+    }
+
+    #[test]
+    fn test_get_poll_url() {
+        let mut args = Args::parse_from(["lmbench", "--async", "https://localhost/v1/videos/"]);
+        assert_eq!(args.get_poll_url("abc"), "https://localhost/v1/videos/abc");
+
+        args.poll_url = Some("https://localhost/tasks/{id}/status".to_string());
+        assert_eq!(
+            args.get_poll_url("abc"),
+            "https://localhost/tasks/abc/status"
+        );
+
+        assert!(
+            Args::try_parse_from(["lmbench", "--poll-interval", "5", "https://localhost"]).is_err()
+        );
     }
 
     #[test]

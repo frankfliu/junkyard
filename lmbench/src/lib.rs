@@ -5,6 +5,7 @@ pub mod client_wrapper;
 pub mod jq;
 pub(crate) mod record;
 pub mod stats;
+pub(crate) mod task;
 
 use args::Args;
 use client_wrapper::ClientWrapper;
@@ -16,7 +17,8 @@ use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use rand::RngExt;
 use rand_distr::{Distribution, Exp};
 use record::{Record, count_text_tokens};
-use stats::{RequestMetrics, ServingCollector, Stats, generate_stats};
+use stats::{AsyncCollector, RequestMetrics, ServingCollector, Stats, generate_stats};
+use task::{TaskFailure, TaskResult};
 
 #[cfg(feature = "harmony")]
 use harmony_protocol::chat::{Content, Role};
@@ -46,6 +48,7 @@ struct JobStats {
     error_requests: usize,
     thread_time: u128,
     serving: ServingCollector,
+    tasks: AsyncCollector,
 }
 
 type JobResult = Result<JobStats, anyhow::Error>;
@@ -57,6 +60,7 @@ struct RequestResult {
     server_input_tokens: usize,
     server_output_tokens: usize,
     metrics: Option<RequestMetrics>,
+    task: Option<TaskResult>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -134,8 +138,14 @@ pub async fn run(mut cli: Args) -> Result<Stats, anyhow::Error> {
                         if let Some(metrics) = result.metrics {
                             job.serving.add(metrics);
                         }
+                        if let Some(task) = result.task {
+                            job.tasks.add(&task);
+                        }
                     }
                     Err(e) => {
+                        if let Some(failure) = e.downcast_ref::<TaskFailure>() {
+                            job.tasks.fail(&failure.code);
+                        }
                         tracing::error!(
                             target: "error_log",
                             task_id = record.id,
@@ -171,6 +181,7 @@ pub async fn run(mut cli: Args) -> Result<Stats, anyhow::Error> {
     let mut all_errors = 0;
     let mut max_thread_time = 0;
     let mut serving = ServingCollector::default();
+    let mut tasks = AsyncCollector::default();
     for job in results {
         all_latencies.extend(job.latencies);
         all_ttfts.extend(job.ttfts);
@@ -181,6 +192,7 @@ pub async fn run(mut cli: Args) -> Result<Stats, anyhow::Error> {
         all_errors += job.error_requests;
         max_thread_time = max(job.thread_time, max_thread_time);
         serving.merge(job.serving);
+        tasks.merge(job.tasks);
     }
 
     let mut stats = generate_stats(
@@ -196,6 +208,9 @@ pub async fn run(mut cli: Args) -> Result<Stats, anyhow::Error> {
     if !serving.is_empty() {
         stats.serving = Some(serving.generate_stats(cli.otps_floor));
     }
+    if cli.async_task {
+        stats.async_tasks = Some(tasks.generate_stats());
+    }
     if cli.verbose || cli.repeat > 1 {
         println!("{}", stats);
     }
@@ -209,6 +224,34 @@ async fn process_single_record(
     record: &Record,
     print_to_console: bool,
 ) -> Result<RequestResult, anyhow::Error> {
+    if cli.async_task {
+        let task = task::run(client, cli, record, print_to_console).await?;
+        if cli.output.is_some() {
+            let millis = |d: Option<Duration>| d.map(|d| d.as_millis() as u64);
+            tracing::info!(
+                task_id = record.id,
+                duration = task.duration.as_millis(),
+                async_id = task.id,
+                status = task.status,
+                submit_ms = task.submit.as_millis(),
+                polls = task.polls,
+                queue_ms = millis(task.queue),
+                run_ms = millis(task.run),
+                server_latency_ms = millis(task.server_latency),
+                response = task.body,
+            );
+        }
+        return Ok(RequestResult {
+            duration: task.duration,
+            ttft: None,
+            benchmark_output_tokens: 0,
+            server_input_tokens: 0,
+            server_output_tokens: 0,
+            metrics: None,
+            task: Some(task),
+        });
+    }
+
     let response = client.send_request(cli, record, print_to_console).await?;
     let (body_text, headers, duration) = (response.body, response.headers, response.duration);
 
@@ -320,6 +363,7 @@ async fn process_single_record(
         server_input_tokens,
         server_output_tokens,
         metrics,
+        task: None,
     })
 }
 
