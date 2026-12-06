@@ -3,6 +3,13 @@ use httpmock::prelude::*;
 use predicates::str::contains;
 use tempfile::tempdir;
 
+/// lmbench command with HOME redirected so tests don't write to ~/.lmbench
+fn lmbench() -> Command {
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("lmbench"));
+    cmd.env("HOME", env!("CARGO_TARGET_TMPDIR"));
+    cmd
+}
+
 #[tokio::test]
 async fn test_main_with_mock_server() {
     let server = MockServer::start();
@@ -13,7 +20,7 @@ async fn test_main_with_mock_server() {
             .body("world");
     });
 
-    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("lmbench"));
+    let mut cmd = lmbench();
     cmd.arg(server.url("/test"))
         .arg("-d")
         .arg("hello")
@@ -35,7 +42,7 @@ async fn test_main_with_output() {
     let dir = tempdir().unwrap();
     let output_path = dir.path().to_str().unwrap();
 
-    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("lmbench"));
+    let mut cmd = lmbench();
     cmd.arg(server.url("/test"))
         .arg("-d")
         .arg("hello")
@@ -51,12 +58,12 @@ async fn test_main_with_output() {
 
     assert_eq!(mock.calls(), 4);
 
-    let content = std::fs::read_to_string(dir.path().join("output.log")).unwrap();
+    let content = std::fs::read_to_string(dir.path().join("output.json")).unwrap();
     assert_eq!(content.lines().count(), 5);
     assert!(content.contains(r#""generated_text":["world"]"#));
 
     // with count token
-    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("lmbench"));
+    let mut cmd = lmbench();
     cmd.arg(server.url("/test"))
         .arg("-d")
         .arg("hello")
@@ -66,11 +73,11 @@ async fn test_main_with_output() {
 
     cmd.assert().success();
 
-    let content = std::fs::read_to_string(dir.path().join("output.log")).unwrap();
+    let content = std::fs::read_to_string(dir.path().join("output.json")).unwrap();
     assert!(content.contains(r#""generated_text":["world"]"#));
     assert!(content.contains(r#""benchmark_output_tokens":1"#));
 
-    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("lmbench"));
+    let mut cmd = lmbench();
     cmd.arg(server.url("/test"))
         .arg("-d")
         .arg("hello")
@@ -81,7 +88,7 @@ async fn test_main_with_output() {
 
     cmd.assert().success();
 
-    let content = std::fs::read_to_string(dir.path().join("output.log")).unwrap();
+    let content = std::fs::read_to_string(dir.path().join("output.json")).unwrap();
     assert!(content.contains("headers"));
     assert!(content.contains(r#""benchmark_output_tokens":1"#));
 }
@@ -100,10 +107,10 @@ async fn test_retry_failed_tasks() {
     let dataset_file = dir.path().join("dataset.jsonl");
     std::fs::write(&dataset_file, "{\"text\":\"Hello\"}\n{\"text\":\"World\"}").unwrap();
 
-    let log_path = dir.path().join("output.log");
+    let log_path = dir.path().join("output.json");
     std::fs::write(&log_path, "{\"task_id\":\"0\"}\n").unwrap();
 
-    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("lmbench"));
+    let mut cmd = lmbench();
     cmd.arg(server.url("/test"))
         .arg("--dataset")
         .arg(&dataset_file.to_str().unwrap())
@@ -136,7 +143,7 @@ async fn test_repeat_zero_runs_all_records() {
     )
     .unwrap();
 
-    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("lmbench"));
+    let mut cmd = lmbench();
     cmd.arg(server.url("/test"))
         .arg("--dataset")
         .arg(dataset_file.to_str().unwrap())

@@ -226,21 +226,19 @@ async fn process_single_record(
 ) -> Result<RequestResult, anyhow::Error> {
     if cli.async_task {
         let task = task::run(client, cli, record, print_to_console).await?;
-        if cli.output.is_some() {
-            let millis = |d: Option<Duration>| d.map(|d| d.as_millis() as u64);
-            tracing::info!(
-                task_id = record.id,
-                duration = task.duration.as_millis(),
-                async_id = task.id,
-                status = task.status,
-                submit_ms = task.submit.as_millis(),
-                polls = task.polls,
-                queue_ms = millis(task.queue),
-                run_ms = millis(task.run),
-                server_latency_ms = millis(task.server_latency),
-                response = task.body,
-            );
-        }
+        let millis = |d: Option<Duration>| d.map(|d| d.as_millis() as u64);
+        tracing::info!(
+            task_id = record.id,
+            duration = task.duration.as_millis(),
+            async_id = task.id,
+            status = task.status,
+            submit_ms = task.submit.as_millis(),
+            polls = task.polls,
+            queue_ms = millis(task.queue),
+            run_ms = millis(task.run),
+            server_latency_ms = millis(task.server_latency),
+            response = task.body,
+        );
         return Ok(RequestResult {
             duration: task.duration,
             ttft: None,
@@ -299,43 +297,41 @@ async fn process_single_record(
         }
         let otps = metrics.as_ref().and_then(|m| m.otps);
         let uncached_input_tokens = metrics.as_ref().map(|m| m.uncached_input_tokens);
-        if cli.output.is_some() {
-            if cli.verbose {
-                let mut serializable_headers = std::collections::HashMap::new();
-                for (key, value) in headers.iter() {
-                    serializable_headers
-                        .insert(key.to_string(), value.to_str().unwrap_or("").to_string());
-                }
-                tracing::info!(
-                    task_id = record.id,
-                    duration = duration.as_millis(),
-                    ttft_us = ttft.as_micros(),
-                    benchmark_output_tokens = token_count,
-                    server_input_tokens = server_input_tokens,
-                    server_output_tokens = server_output_tokens,
-                    server_cached_tokens = parsed.server_cached_tokens,
-                    uncached_input_tokens = uncached_input_tokens,
-                    otps = otps,
-                    generated_text = tracing::field::valuable(&text_response),
-                    response = body_text,
-                    headers = tracing::field::valuable(&serializable_headers),
-                );
-            } else {
-                tracing::info!(
-                    task_id = record.id,
-                    duration = duration.as_millis(),
-                    ttft_us = ttft.as_micros(),
-                    benchmark_output_tokens = token_count,
-                    server_input_tokens = server_input_tokens,
-                    server_output_tokens = server_output_tokens,
-                    server_cached_tokens = parsed.server_cached_tokens,
-                    uncached_input_tokens = uncached_input_tokens,
-                    otps = otps,
-                    generated_text = tracing::field::valuable(&text_response),
-                );
+        if cli.verbose {
+            let mut serializable_headers = std::collections::HashMap::new();
+            for (key, value) in headers.iter() {
+                serializable_headers
+                    .insert(key.to_string(), value.to_str().unwrap_or("").to_string());
             }
+            tracing::info!(
+                task_id = record.id,
+                duration = duration.as_millis(),
+                ttft_us = ttft.as_micros(),
+                benchmark_output_tokens = token_count,
+                server_input_tokens = server_input_tokens,
+                server_output_tokens = server_output_tokens,
+                server_cached_tokens = parsed.server_cached_tokens,
+                uncached_input_tokens = uncached_input_tokens,
+                otps = otps,
+                generated_text = tracing::field::valuable(&text_response),
+                response = body_text,
+                headers = tracing::field::valuable(&serializable_headers),
+            );
+        } else {
+            tracing::info!(
+                task_id = record.id,
+                duration = duration.as_millis(),
+                ttft_us = ttft.as_micros(),
+                benchmark_output_tokens = token_count,
+                server_input_tokens = server_input_tokens,
+                server_output_tokens = server_output_tokens,
+                server_cached_tokens = parsed.server_cached_tokens,
+                uncached_input_tokens = uncached_input_tokens,
+                otps = otps,
+                generated_text = tracing::field::valuable(&text_response),
+            );
         }
-    } else if cli.output.is_some() {
+    } else {
         if text_response.is_empty() {
             tracing::info!(
                 task_id = record.id,
@@ -440,19 +436,17 @@ async fn load_dataset(cli: &Args) -> Result<Vec<Record>, anyhow::Error> {
     }
 
     if cli.retry_failed {
-        if let Some(output_dir) = &cli.output {
-            let output_file = Path::new(output_dir).join("output.log");
-            if output_file.exists() {
-                let content = fs::read_to_string(output_file)?;
-                let mut finished_tasks = HashSet::new();
-                for line in content.lines() {
-                    if let Ok(v) = from_str::<Value>(line) {
-                        let task_id = v["task_id"].as_str().unwrap_or("").to_string();
-                        finished_tasks.insert(task_id);
-                    }
+        let output_file = cli.output.join("output.json");
+        if output_file.exists() {
+            let content = fs::read_to_string(output_file)?;
+            let mut finished_tasks = HashSet::new();
+            for line in content.lines() {
+                if let Ok(v) = from_str::<Value>(line) {
+                    let task_id = v["task_id"].as_str().unwrap_or("").to_string();
+                    finished_tasks.insert(task_id);
                 }
-                data.retain(|(k, _)| !finished_tasks.contains(k));
             }
+            data.retain(|(k, _)| !finished_tasks.contains(k));
         }
     }
 

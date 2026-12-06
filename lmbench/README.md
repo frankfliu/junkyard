@@ -44,8 +44,8 @@ Frequently used options:
 | `--server`            | Response format preset: `openai`, `anthropic`, `gemini`, `TGI`                  |
 | `-j, --output-jq`     | Custom jq expression to extract generated text (instead of `--server`)          |
 | `-t, --tokens`        | Count tokens and report token metrics (required for serving metrics)            |
-| `-o, --output`        | Write per-request results to `<dir>/output.log` and errors to `<dir>/error.log` |
-| `-r, --retry-failed`  | Re-run only records missing from a previous `output.log`                        |
+| `-o, --output`        | Write per-request results to `<dir>/output.json` (default `~/.lmbench/output`)  |
+| `-r, --retry-failed`  | Re-run only records missing from a previous `output.json`                       |
 | `--min-output-tokens` | Minimum output tokens for a request to count towards OTPS/TPOT (default 32)     |
 | `--otps-floor`        | Per-request OTPS floor reported as `otps_below_floor_ratio` (default 35)        |
 | `--async`             | Async task mode: submit, then poll until the task finishes, see below           |
@@ -184,7 +184,8 @@ Example output:
 ```
 
 Per-request values (`ttft_us`, `otps`, `uncached_input_tokens`, `server_cached_tokens`, ...) are
-written to `output.log` with `-o`.
+written to `output.json` in the output directory. Request errors are always written to
+`~/.lmbench/logs/error.log`.
 
 ### Async tasks
 
@@ -224,9 +225,9 @@ fails with a network error, 5xx or 429 is retried at the next interval; any othe
   task that did not finish within `--poll-timeout`, and `poll_http_<status>` for a rejected poll.
   A rejected submit is an `error_requests` entry without a failure code.
 
-With `-N 1` each status change is printed as it is observed. With `-o`, `output.log` has one line
+With `-N 1` each status change is printed as it is observed. `output.json` has one line
 per completed task (`async_id`, `status`, `submit_ms`, `polls`, `queue_ms`, `run_ms`, ...) and
-`error.log` one per failed task, including its last response.
+`~/.lmbench/logs/error.log` one per failed task, including its last response.
 
 ## Benchmark a dataset
 

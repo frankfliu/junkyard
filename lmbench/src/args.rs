@@ -2,6 +2,11 @@ use clap::{ArgGroup, Parser};
 use reqwest::Method;
 use std::path::PathBuf;
 
+/// lmbench data directory: ~/.lmbench
+pub fn lmbench_home() -> PathBuf {
+    std::env::home_dir().unwrap_or_default().join(".lmbench")
+}
+
 /// A curl-like tool for interacting with LLMs
 #[derive(Parser, Debug, Clone)]
 #[command(version, about, long_about = None, term_width = 160)]
@@ -135,12 +140,12 @@ pub struct Args {
     #[arg(long, value_name = "RATE", conflicts_with = "delay")]
     pub(crate) request_rate: Option<f64>,
 
-    /// Write to response to output directory
-    #[arg(short = 'o', long, value_name = "DIRECTORY")]
-    pub output: Option<String>,
+    /// Output directory for per-request results (output.json)
+    #[arg(short = 'o', long, value_name = "DIRECTORY", default_value_os_t = lmbench_home().join("output"))]
+    pub output: PathBuf,
 
     /// Retry failed tasks
-    #[arg(short, long, requires_all = ["dataset", "output"])]
+    #[arg(short, long, requires = "dataset")]
     pub retry_failed: bool,
 
     /// Silent mode

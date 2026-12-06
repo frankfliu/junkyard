@@ -141,7 +141,7 @@ impl ClientWrapper {
         let start = Instant::now();
         let mut ttft = Duration::from_secs(0);
         let res = request_builder.send().await.map_err(|e| {
-            if print_to_console || cli.output.is_none() {
+            if print_to_console {
                 eprintln!("request send error: {:?}", e);
             }
             e
