@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-axum = "0.8.8"
+axum = { version = "0.8.8", features = ["multipart"] }
 clap = { version = "4.5.60", features = ["derive"] }
 futures = "0.3.32"
 serde = { version = "1.0.228", features = ["derive"] }

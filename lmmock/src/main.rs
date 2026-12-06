@@ -9,6 +9,7 @@ use tokio::net::TcpListener;
 
 mod args;
 mod chat;
+mod videos;
 
 use args::Args;
 use chat::MockResponse;
@@ -62,6 +63,16 @@ async fn main() {
         }
     }
 
+    let video_bytes = args.video_file.as_ref().map(|path| {
+        std::fs::read(path).unwrap_or_else(|e| panic!("failed to read --video-file {path}: {e}"))
+    });
+    let video_state = videos::VideoState::new(
+        args.pretty,
+        std::time::Duration::from_secs_f64(args.video_latency.max(0.0)),
+        video_bytes,
+        request_log.clone(),
+    );
+
     let state = AppState {
         pretty: args.pretty,
         output: args.output,
@@ -71,7 +82,8 @@ async fn main() {
 
     let app = Router::new()
         .route("/v1/chat/completions", post(chat::chat_completions_handler))
-        .with_state(state);
+        .with_state(state)
+        .merge(videos::router(video_state));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 8080));
     println!("Listening on {}", addr);
